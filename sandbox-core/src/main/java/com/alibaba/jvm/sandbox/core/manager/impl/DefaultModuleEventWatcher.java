@@ -83,7 +83,8 @@ public class DefaultModuleEventWatcher implements ModuleEventWatcher {
     private void reTransformClasses(
             final int watchId,
             final List<Class<?>> waitingReTransformClasses,
-            final Progress progress) {
+            final Progress progress,
+            final SandboxClassFileTransformer transformer) {
         // 需要形变总数
         final int total = waitingReTransformClasses.size();
 
@@ -122,7 +123,18 @@ public class DefaultModuleEventWatcher implements ModuleEventWatcher {
                 }
 
                 // 字节码增强
-                inst.retransformClasses(waitingReTransformClass);
+                if (transformer != null && progress != null) {
+                    final SandboxClassFileTransformer.RetransformResult result =
+                            transformer.beginRetransform(waitingReTransformClass);
+                    try {
+                        inst.retransformClasses(waitingReTransformClass);
+                        result.requireChange();
+                    } finally {
+                        transformer.endRetransform();
+                    }
+                } else {
+                    inst.retransformClasses(waitingReTransformClass);
+                }
                 logger.info("watch={} in module={} single reTransform {} success, at index={};total={};",
                         watchId, coreModule.getUniqueId(), waitingReTransformClass,
                         index - 1, total
@@ -238,7 +250,7 @@ public class DefaultModuleEventWatcher implements ModuleEventWatcher {
         try {
 
             // 应用JVM
-            reTransformClasses(watchId, waitingReTransformClasses, progress);
+            reTransformClasses(watchId, waitingReTransformClasses, progress, sandClassFileTransformer);
             // 计数
             cCnt += sandClassFileTransformer.getAffectStatistic().cCnt();
             mCnt += sandClassFileTransformer.getAffectStatistic().mCnt();
@@ -304,7 +316,7 @@ public class DefaultModuleEventWatcher implements ModuleEventWatcher {
         beginProgress(progress, waitingReTransformClasses.size());
         try {
             // 应用JVM
-            reTransformClasses(watcherId, waitingReTransformClasses, progress);
+            reTransformClasses(watcherId, waitingReTransformClasses, progress, null);
         } finally {
             finishProgress(progress, cCnt, mCnt);
         }
