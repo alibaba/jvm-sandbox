@@ -1,4 +1,6 @@
 #!/bin/bash
+set -e
+cd "$(dirname "$0")"
 
 # sandbox's target dir
 SANDBOX_TARGET_DIR=../target/sandbox
@@ -14,8 +16,10 @@ exit_on_err()
 }
 
 # maven package the sandbox
-mvn clean cobertura:cobertura package -Dmaven.test.skip=false -f ../pom.xml \
-    || exit_on_err 1 "package sandbox failed."
+if [[ ${1:-} != --package-only ]]; then
+    mvn clean cobertura:cobertura package -Dmaven.test.skip=false -f ../pom.xml \
+        || exit_on_err 1 "package sandbox failed."
+fi
 
 # reset the target dir
 mkdir -p ${SANDBOX_TARGET_DIR}/bin
@@ -32,7 +36,8 @@ cp ../sandbox-core/target/sandbox-core-*-jar-with-dependencies.jar ${SANDBOX_TAR
     && cp sandbox-logback.xml ${SANDBOX_TARGET_DIR}/cfg/sandbox-logback.xml \
     && cp sandbox.properties ${SANDBOX_TARGET_DIR}/cfg/sandbox.properties \
     && cp sandbox.sh ${SANDBOX_TARGET_DIR}/bin/sandbox.sh \
-    && cp install-local.sh ${SANDBOX_TARGET_DIR}/install-local.sh
+    && cp install-local.sh ${SANDBOX_TARGET_DIR}/install-local.sh \
+    || exit_on_err 1 "copy sandbox distribution files failed."
 
 # sandbox's version
 SANDBOX_VERSION=$(cat ..//sandbox-core/target/classes/com/alibaba/jvm/sandbox/version)
@@ -41,28 +46,34 @@ echo "${SANDBOX_VERSION}" > ${SANDBOX_TARGET_DIR}/cfg/version
 # for example
 mkdir -p ${SANDBOX_TARGET_DIR}/example\
     && cp ../sandbox-debug-module/target/sandbox-debug-module-*-jar-with-dependencies.jar\
-            ${SANDBOX_TARGET_DIR}/example/sandbox-debug-module.jar
+            ${SANDBOX_TARGET_DIR}/example/sandbox-debug-module.jar \
+    || exit_on_err 1 "copy sandbox example failed."
 
 # for mgr
 cp ../sandbox-mgr-module/target/sandbox-mgr-module-*-jar-with-dependencies.jar ${SANDBOX_TARGET_DIR}/module/sandbox-mgr-module.jar \
-    && cp ../sandbox-mgr-provider/target/sandbox-mgr-provider-*-jar-with-dependencies.jar ${SANDBOX_TARGET_DIR}/provider/sandbox-mgr-provider.jar
+    && cp ../sandbox-mgr-provider/target/sandbox-mgr-provider-*-jar-with-dependencies.jar ${SANDBOX_TARGET_DIR}/provider/sandbox-mgr-provider.jar \
+    || exit_on_err 1 "copy sandbox management files failed."
 
 # make it execute able
 chmod +x ${SANDBOX_TARGET_DIR}/*.sh
 
 
+SANDBOX_PACKAGE_VERSION=${SANDBOX_PACKAGE_VERSION:-${SANDBOX_VERSION}}
+
 # zip the sandbox.zip
 cd ../target/
-zip -r sandbox-${SANDBOX_VERSION}-bin.zip sandbox/
+zip -r "sandbox-${SANDBOX_PACKAGE_VERSION}-bin.zip" sandbox/
 cd -
 
 # tar the sandbox.tar
 cd ../target/
-tar -zcvf sandbox-${SANDBOX_VERSION}-bin.tar sandbox/
+tar -zcvf "sandbox-${SANDBOX_PACKAGE_VERSION}-bin.tar" sandbox/
 cd -
 
 # release stable version
-cp ../target/sandbox-${SANDBOX_VERSION}-bin.zip ../target/sandbox-stable-bin.zip
-cp ../target/sandbox-${SANDBOX_VERSION}-bin.tar ../target/sandbox-stable-bin.tar
+if [[ ${SANDBOX_PACKAGE_VERSION} == "${SANDBOX_VERSION}" ]]; then
+    cp ../target/sandbox-${SANDBOX_VERSION}-bin.zip ../target/sandbox-stable-bin.zip
+    cp ../target/sandbox-${SANDBOX_VERSION}-bin.tar ../target/sandbox-stable-bin.tar
+fi
 
-echo "package sandbox-${SANDBOX_VERSION}-bin.zip finish."
+echo "package sandbox-${SANDBOX_PACKAGE_VERSION}-bin.zip finish."

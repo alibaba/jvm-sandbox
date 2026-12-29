@@ -45,6 +45,33 @@ public class SandboxClassFileTransformer implements ClassFileTransformer {
     private final AffectStatistic affectStatistic = new AffectStatistic();
     private final CoreConfigure cfg;
     private final String nativePrefix;
+    private final ThreadLocal<RetransformResult> retransformResult = new ThreadLocal<>();
+
+    static final class RetransformResult {
+        private final Class<?> target;
+        private boolean changed;
+        private Throwable failure;
+
+        RetransformResult(final Class<?> target) {
+            this.target = target;
+        }
+
+        void requireChange() {
+            if (!changed) {
+                throw new IllegalStateException("No bytecode enhancement for " + target.getName(), failure);
+            }
+        }
+    }
+
+    RetransformResult beginRetransform(final Class<?> target) {
+        final RetransformResult result = new RetransformResult(target);
+        retransformResult.set(result);
+        return result;
+    }
+
+    void endRetransform() {
+        retransformResult.remove();
+    }
 
     SandboxClassFileTransformer(final int watchId,
                                 final String uniqueId,
@@ -104,15 +131,19 @@ public class SandboxClassFileTransformer implements ClassFileTransformer {
             }
 
             // 找到匹配的类和方法，开始增强
-            return _transform(
-                    result,
-                    loader,
-                    internalClassName,
-                    srcByteCodeArray
-            );
+            final byte[] changedBytes = _transform(result, loader, internalClassName, srcByteCodeArray);
+            final RetransformResult report = retransformResult.get();
+            if (report != null && report.target == classBeingRedefined) {
+                report.changed = changedBytes != null;
+            }
+            return changedBytes;
 
 
         } catch (Throwable cause) {
+            final RetransformResult report = retransformResult.get();
+            if (report != null && report.target == classBeingRedefined) {
+                report.failure = cause;
+            }
             logger.warn("sandbox transform {} in loader={}; failed, module={} at watch={}, will ignore this transform.",
                     internalClassName,
                     loader,
@@ -135,29 +166,24 @@ public class SandboxClassFileTransformer implements ClassFileTransformer {
         final Set<String> behaviorSignCodes = result.getBehaviorSignCodes();
 
         // 开始进行类匹配
-        try {
-            final byte[] toByteCodeArray = new EventEnhancer(nativePrefix).toByteCodeArray(
-                    loader,
-                    srcByteCodeArray,
-                    behaviorSignCodes,
-                    cfg.getNamespace(),
-                    listenerId,
-                    eventTypeArray
-            );
-            if (srcByteCodeArray == toByteCodeArray) {
-                logger.debug("transform ignore {}, nothing changed in loader={}", internalClassName, loader);
-                return null;
-            }
-
-            // statistic affect
-            affectStatistic.statisticAffect(loader, internalClassName, behaviorSignCodes);
-
-            logger.info("transform {} finished, by module={} in loader={}", internalClassName, uniqueId, loader);
-            return toByteCodeArray;
-        } catch (Throwable cause) {
-            logger.warn("transform {} failed, by module={} in loader={}", internalClassName, uniqueId, loader, cause);
+        final byte[] toByteCodeArray = new EventEnhancer(nativePrefix).toByteCodeArray(
+                loader,
+                srcByteCodeArray,
+                behaviorSignCodes,
+                cfg.getNamespace(),
+                listenerId,
+                eventTypeArray
+        );
+        if (srcByteCodeArray == toByteCodeArray) {
+            logger.debug("transform ignore {}, nothing changed in loader={}", internalClassName, loader);
             return null;
         }
+
+        // statistic affect
+        affectStatistic.statisticAffect(loader, internalClassName, behaviorSignCodes);
+
+        logger.info("transform {} finished, by module={} in loader={}", internalClassName, uniqueId, loader);
+        return toByteCodeArray;
     }
 
 
